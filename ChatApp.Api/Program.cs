@@ -18,6 +18,7 @@ using System.Text;
 var builder = WebApplication.CreateBuilder(args);
 
 var isTesting = builder.Environment.EnvironmentName == "Testing";
+var isDevelopmentOrTesting = builder.Environment.IsDevelopment() || isTesting;
 if (!isTesting)
 {
     var loggerConfig = new LoggerConfiguration()
@@ -64,7 +65,10 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Host=localhost;Database=chatapp;Username=postgres;Password=postgres";
+    ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+    ?? (isDevelopmentOrTesting
+        ? "Host=localhost;Database=chatapp;Username=postgres;Password=postgres"
+        : throw new InvalidOperationException("ConnectionStrings__DefaultConnection environment variable or configuration is required"));
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(connectionString));
@@ -90,7 +94,10 @@ builder.Services.AddScoped<IMessageRepository, MessageRepository>();
 builder.Services.AddScoped<IRoomRepository, RoomRepository>();
 
 var rabbitMqConnection = builder.Configuration.GetConnectionString("RabbitMQ")
-    ?? "amqp://guest:guest@localhost:5672/";
+    ?? Environment.GetEnvironmentVariable("ConnectionStrings__RabbitMQ")
+    ?? (isDevelopmentOrTesting
+        ? "amqp://guest:guest@localhost:5672/"
+        : throw new InvalidOperationException("ConnectionStrings__RabbitMQ environment variable or configuration is required"));
 
 if (!isTesting && builder.Configuration["SkipRabbitMQ"] != "true")
 {
@@ -105,9 +112,16 @@ builder.Services.AddHttpClient<IStockService, StooqStockService>();
 builder.Services.AddScoped<IStockService, StooqStockService>();
 
 var jwtSecret = builder.Configuration["Jwt:Secret"]
-    ?? "TestSecretKeyForDevelopmentOnlyChangeInProduction12345678901234567890";
-var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "ChatApp";
-var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "ChatApp";
+    ?? Environment.GetEnvironmentVariable("Jwt__Secret")
+    ?? (isDevelopmentOrTesting
+        ? "DevelopmentSecretKeyChangeInProduction12345678901234567890"
+        : throw new InvalidOperationException("Jwt__Secret environment variable or configuration is required"));
+var jwtIssuer = builder.Configuration["Jwt:Issuer"]
+    ?? Environment.GetEnvironmentVariable("Jwt__Issuer")
+    ?? (isDevelopmentOrTesting ? "ChatApp" : throw new InvalidOperationException("Jwt__Issuer environment variable or configuration is required"));
+var jwtAudience = builder.Configuration["Jwt:Audience"]
+    ?? Environment.GetEnvironmentVariable("Jwt__Audience")
+    ?? (isDevelopmentOrTesting ? "ChatApp" : throw new InvalidOperationException("Jwt__Audience environment variable or configuration is required"));
 
 builder.Services.AddSingleton<ITokenService>(sp =>
     new TokenService(jwtSecret, jwtIssuer, jwtAudience));
@@ -129,7 +143,7 @@ builder.Services.AddAuthentication(options =>
             ValidAudience = jwtAudience,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret))
         };
-        
+
         options.Events = new Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerEvents
         {
             OnChallenge = async context =>
@@ -150,8 +164,9 @@ builder.Services.AddValidatorsFromAssemblyContaining<RegisterDtoValidator>();
 if (!isTesting && builder.Configuration["SkipHealthChecks"] != "true")
 {
     builder.Services.AddHealthChecks()
-        .AddNpgSql(connectionString)
-        .AddCheck("rabbitmq", new RabbitMQHealthCheck(rabbitMqConnection));
+        .AddNpgSql(connectionString, name: "postgresql")
+        .AddCheck("rabbitmq", new RabbitMQHealthCheck(rabbitMqConnection))
+        .AddCheck<StooqHealthCheck>("stooq");
 }
 
 if (!isTesting && builder.Configuration["SkipHostedServices"] != "true")
