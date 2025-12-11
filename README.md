@@ -28,6 +28,70 @@ Environment variables (`.env`):
 
 - `VITE_API_URL`: Backend API URL (default: `http://localhost:5000/api`)
 
+### Environment Variables
+
+This project requires all sensitive configurations to be provided through environment variables. In production, **do not** use default or hardcoded values.
+
+#### Required Variables
+
+**Connection Strings:**
+
+- `ConnectionStrings__DefaultConnection`: PostgreSQL connection string
+  - Format: `Host=hostname;Database=database;Username=user;Password=password`
+  - Example: `Host=localhost;Database=chatapp;Username=postgres;Password=postgres`
+
+- `ConnectionStrings__RabbitMQ`: RabbitMQ connection string
+  - Format: `amqp://user:password@host:port/`
+  - Example: `amqp://guest:guest@localhost:5672/`
+
+**JWT Configuration:**
+
+- `Jwt__Secret`: Secret key for JWT token signing (minimum 32 characters)
+  - **IMPORTANT**: Use a strong and unique key in production
+  - Example: `YourSuperSecretKeyThatShouldBeAtLeast32CharactersLong!ChangeThisInProduction!`
+
+- `Jwt__Issuer`: JWT token issuer
+  - Example: `ChatApp`
+
+- `Jwt__Audience`: JWT token audience
+  - Example: `ChatApp`
+
+#### Optional Variables
+
+- `ASPNETCORE_ENVIRONMENT`: Execution environment (Development, Production, Testing)
+- `SkipRabbitMQ`: If set to "true", disables RabbitMQ (useful for testing)
+- `SkipHealthChecks`: If set to "true", disables health checks
+- `SkipHostedServices`: If set to "true", disables background services
+- `SkipDatabaseMigration`: If set to "true", skips automatic migrations
+- `SkipFileLogging`: If set to "true", disables file logging
+
+#### Development Configuration
+
+In development, default values are used if variables are not defined. **Never use this in production!**
+
+#### Production Configuration
+
+In production, all required variables must be defined. The application will throw an exception if any are missing.
+
+**Docker Compose:**
+
+The `docker-compose.yml` file is already configured to use environment variables. Make sure to define secure values before running in production.
+
+**Kubernetes / Docker Swarm:**
+
+Use secrets or config maps to manage these variables securely.
+
+#### Configuration Example
+
+```bash
+export ConnectionStrings__DefaultConnection="Host=db.example.com;Database=chatapp;Username=appuser;Password=securepassword"
+export ConnectionStrings__RabbitMQ="amqp://appuser:securepassword@rabbitmq.example.com:5672/"
+export Jwt__Secret="YourVerySecureSecretKeyAtLeast32CharactersLong12345678901234567890"
+export Jwt__Issuer="ChatApp"
+export Jwt__Audience="ChatApp"
+export ASPNETCORE_ENVIRONMENT="Production"
+```
+
 ## Quick Start with Docker
 
 1. **Clone and navigate to the project directory**
