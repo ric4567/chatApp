@@ -31,35 +31,83 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Mes
 
     public async Task<MessageDto> Handle(SendMessageCommand request, CancellationToken cancellationToken)
     {
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        if (request.Dto == null)
+        {
+            throw new ArgumentException("Message DTO cannot be null", nameof(request));
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Dto.Content))
+        {
+            throw new ArgumentException("Message content cannot be empty", nameof(request));
+        }
+
+        if (request.Dto.RoomId == Guid.Empty)
+        {
+            throw new ArgumentException("Room ID cannot be empty", nameof(request));
+        }
+
         var user = await _userManager.FindByIdAsync(request.UserId.ToString());
         if (user == null)
         {
+            _logger.LogWarning("User not found: {UserId}", request.UserId);
             throw new InvalidOperationException("User not found");
         }
 
         var content = request.Dto.Content.Trim();
+
+        if (content.Length > 1000)
+        {
+            _logger.LogWarning("Message content too long: {Length} characters", content.Length);
+            throw new ArgumentException("Message content cannot exceed 1000 characters", nameof(request));
+        }
 
         if (IsStockCommand(content))
         {
             var stockCode = ExtractStockCode(content);
             if (!string.IsNullOrEmpty(stockCode))
             {
+                if (stockCode.Length > 20)
+                {
+                    _logger.LogWarning("Stock code too long: {StockCode}", stockCode);
+                    throw new ArgumentException("Stock code cannot exceed 20 characters", nameof(request));
+                }
+
                 var stockroom = await _roomRepository.GetByIdAsync(request.Dto.RoomId, cancellationToken);
                 if (stockroom == null)
                 {
+                    _logger.LogWarning("Room not found for stock command: {RoomId}", request.Dto.RoomId);
                     throw new InvalidOperationException($"Room with id '{request.Dto.RoomId}' not found");
                 }
 
-                await _messageBus.PublishAsync("stock_commands", new { StockCode = stockCode, RoomId = request.Dto.RoomId }, cancellationToken);
-                _logger.LogInformation("Stock command published: {StockCode} for room {RoomId}", stockCode, request.Dto.RoomId);
+                try
+                {
+                    await _messageBus.PublishAsync("stock_commands", new { StockCode = stockCode, RoomId = request.Dto.RoomId }, cancellationToken);
+                    _logger.LogInformation("Stock command published: {StockCode} for room {RoomId}", stockCode, request.Dto.RoomId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to publish stock command: {StockCode}", stockCode);
+                    throw new InvalidOperationException("Failed to process stock command. Please try again later.", ex);
+                }
 
                 throw new InvalidOperationException("Stock commands are processed asynchronously");
+            }
+            else
+            {
+                _logger.LogWarning("Empty stock code in command: {Content}", content);
+                throw new ArgumentException("Stock code cannot be empty", nameof(request));
             }
         }
 
         var room = await _roomRepository.GetByIdAsync(request.Dto.RoomId, cancellationToken);
         if (room == null)
         {
+            _logger.LogWarning("Room not found: {RoomId}", request.Dto.RoomId);
             throw new InvalidOperationException($"Room with id '{request.Dto.RoomId}' not found");
         }
 
@@ -73,9 +121,24 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Mes
             IsBotMessage = false
         };
 
-        await _messageRepository.AddAsync(message, cancellationToken);
+        try
+        {
+            await _messageRepository.AddAsync(message, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save message to database");
+            throw new InvalidOperationException("Failed to save message. Please try again later.", ex);
+        }
 
-        await _messageBus.PublishAsync("new_messages", new { MessageId = message.Id, RoomId = message.RoomId }, cancellationToken);
+        try
+        {
+            await _messageBus.PublishAsync("new_messages", new { MessageId = message.Id, RoomId = message.RoomId }, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to publish message notification, but message was saved");
+        }
 
         _logger.LogInformation("Message sent by user {UserId} in room {RoomId}: {Content}", request.UserId, request.Dto.RoomId, content);
 

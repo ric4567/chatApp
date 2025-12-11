@@ -19,31 +19,54 @@ public class StooqStockService : IStockService
 
     public async Task<StockQuote?> GetStockQuoteAsync(string stockCode, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(stockCode))
+        {
+            _logger.LogWarning("Stock code is null or empty");
+            throw new ArgumentException("Stock code cannot be null or empty", nameof(stockCode));
+        }
+
+        if (stockCode.Length > 20)
+        {
+            _logger.LogWarning("Stock code too long: {StockCode}", stockCode);
+            throw new ArgumentException("Stock code cannot exceed 20 characters", nameof(stockCode));
+        }
+
         try
         {
-            var url = string.Format(StooqApiUrl, stockCode.ToUpper());
-            _logger.LogInformation("Fetching stock quote for {StockCode} from Stooq", stockCode);
+            var sanitizedStockCode = stockCode.Trim().ToUpper();
+            var url = string.Format(StooqApiUrl, sanitizedStockCode);
+            _logger.LogInformation("Fetching stock quote for {StockCode} from Stooq", sanitizedStockCode);
 
-            var response = await _httpClient.GetAsync(url, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
+            
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Stooq API returned error status: {StatusCode} for {StockCode}", response.StatusCode, sanitizedStockCode);
+                response.EnsureSuccessStatusCode();
+            }
 
             var csvContent = await response.Content.ReadAsStringAsync(cancellationToken);
 
             if (string.IsNullOrWhiteSpace(csvContent))
             {
-                _logger.LogWarning("Empty response from Stooq for {StockCode}", stockCode);
+                _logger.LogWarning("Empty response from Stooq for {StockCode}", sanitizedStockCode);
                 return null;
             }
 
-            _logger.LogDebug("Raw CSV response for {StockCode}: {CsvContent}", stockCode, csvContent);
+            _logger.LogDebug("Raw CSV response for {StockCode}: {CsvContent}", sanitizedStockCode, csvContent);
 
-            var quote = ParseCsv(csvContent, stockCode, _logger);
+            var quote = ParseCsv(csvContent, sanitizedStockCode, _logger);
             if (quote == null)
             {
-                _logger.LogWarning("Failed to parse CSV response for {StockCode}. CSV content: {CsvContent}", stockCode, csvContent);
+                _logger.LogWarning("Failed to parse CSV response for {StockCode}. CSV content: {CsvContent}", sanitizedStockCode, csvContent);
             }
 
             return quote;
+        }
+        catch (TaskCanceledException ex) when (ex.InnerException is TimeoutException)
+        {
+            _logger.LogError(ex, "Timeout fetching stock quote for {StockCode}", stockCode);
+            throw new HttpRequestException($"Request timeout while fetching stock quote for {stockCode}", ex);
         }
         catch (HttpRequestException ex)
         {
@@ -52,7 +75,7 @@ public class StooqStockService : IStockService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error fetching stock quote for {StockCode}", stockCode);
+            _logger.LogError(ex, "Unexpected error fetching stock quote for {StockCode}", stockCode);
             throw;
         }
     }
